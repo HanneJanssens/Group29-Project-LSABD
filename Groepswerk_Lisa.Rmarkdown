@@ -8,6 +8,7 @@ date: "2026-11-19"
 #Tidyverse bibliotheek laden
 #install.packages("tidyverse")
 library(tidyverse)
+
 ```
 
 ```{r}
@@ -392,3 +393,198 @@ plot(model_cacna1c)
 par(mfrow = c(1, 1))
 ```
 
+Part 3: Multiple testing study
+#Deel 3.1; Data 
+```{r}
+metadata <- read_csv("Data/GSE80655_metadata.csv", show_col_types = FALSE)
+counts   <- read_csv("Data/GSE80655_counts.csv",   show_col_types = FALSE)
+count_matrix <- counts %>% column_to_rownames("gene_id") %>% as.matrix()
+
+meta_sub <- metadata %>%
+  filter(brain_region == "AnCg",
+         diagnosis %in% c("Schizophrenia", "Bipolar Disorder")) %>%
+  mutate(diagnosis = relevel(factor(diagnosis), ref = "Schizophrenia"))
+
+colSums(is.na(meta_sub[, c("diagnosis", "brain_pH", "age")]))
+```
+```{r}
+meta_sub <- meta_sub %>% filter(!is.na(brain_pH))   # complete-case: 1 SZ-donor zonder pH
+
+any(duplicated(meta_sub$donor_id))                  # FALSE = één sample per donor
+```
+```{r}
+table(meta_sub$diagnosis)
+```
+```{r}
+counts_sub <- count_matrix[, meta_sub$description]
+all(colnames(counts_sub) == meta_sub$description)   # TRUE = juiste koppeling
+```
+```{r}
+dim(counts_sub)
+```
+#Deel 3.2; Zijn pH en leeftijd verschillend tussen de groepen?
+
+```{r}
+meta_sub %>% group_by(diagnosis) %>%
+  summarise(n = n(), leeftijd = mean(age), pH = mean(brain_pH))
+```
+```{r}
+t.test(age ~ diagnosis, data = meta_sub)
+```
+```{r}
+t.test(brain_pH ~ diagnosis, data = meta_sub)
+```
+
+
+#Deel 3.3; filtering van niet informatieve genen
+Criterium: een gen blijft behouden als het CPM ≥ 1 heeft in minstens de helft van de samples.Criterium kijkt naar het expressie niveau en niet naar diagnose.
+
+```{r}
+dge  <- DGEList(counts = counts_sub)
+min_samples <- ceiling(ncol(dge) / 2)
+min_samples
+```
+```{r}
+keep <- rowSums(cpm(dge) >= 1) >= min_samples
+table(keep)
+```
+```{r}
+dge  <- dge[keep, , keep.lib.sizes = FALSE]
+dge  <- calcNormFactors(dge, method = "TMM")
+n_tested <- nrow(dge)
+n_tested
+```
+=> Van de 57905 genen blijven er 15988 over. Dat is het aantal geteste hypotheses.
+
+#Deel 3.4; model per gen 
+
+```{r}
+design <- model.matrix(~ diagnosis + brain_pH + age, data = meta_sub)
+colnames(design)
+```
+```{r}
+dge <- estimateDisp(dge, design)
+fit <- glmQLFit(dge, design)
+qlf <- glmQLFTest(fit, coef = "diagnosisBipolar Disorder")   # contrast: BPD vs SZ
+
+res <- topTags(qlf, n = Inf, adjust.method = "BH")$table %>%
+  rownames_to_column("ensembl")
+
+gene_names <- read_csv("gene_names.csv", show_col_types = FALSE)
+
+res <- res %>%
+  left_join(gene_names, by = "ensembl") %>%
+  mutate(symbol = ifelse(is.na(symbol), ensembl, symbol))
+
+head(res %>% dplyr::select(symbol, logFC, logCPM, PValue, FDR), 15)
+```
+
+#Deel 3.5; Resultaten 
+
+```{r}
+tibble(
+  `Geteste genen`                     = n_tested,
+  `Ongecorrigeerd p < 0.05`           = sum(res$PValue < 0.05),
+  `Verwacht p < 0.05 bij geen effect` = round(0.05 * n_tested),
+  `FDR < 0.05`                        = sum(res$FDR < 0.05),
+  `hoger bij BPD (FDR < 0.05)`        = sum(res$FDR < 0.05 & res$logFC > 0),
+  `hoger bij SZ (FDR < 0.05)`         = sum(res$FDR < 0.05 & res$logFC < 0)
+)
+```
+```{r}
+# De genen uit deel 2 en het artikel
+res %>% filter(symbol %in% c("CACNA1C", "EGR1")) %>%
+  dplyr::select(symbol, logFC, PValue, FDR)
+```
+
+```{r}
+# Histogram van de p-waarden
+ggplot(res, aes(PValue)) +
+  geom_histogram(breaks = seq(0, 1, 0.05), fill = "#257de0", colour = "white") +
+  geom_hline(yintercept = n_tested / 20, linetype = "dashed", colour = "grey40") +
+  labs(x = "Unadjusted p-value", y = "Number of genes",
+       title = "Distribution of p-values (BPD vs SZ)",
+       subtitle = "Dashed line = expected count per bin if no gene is differentially expressed") +
+  theme_minimal()
+```
+
+```{r}
+# Vulcano plot 
+res <- res %>%
+  mutate(categorie = case_when(FDR < 0.05 & logFC > 0 ~ "higher in BPD (FDR < 0.05)",      # legende
+                               FDR < 0.05 & logFC < 0 ~ "higher in SZ (FDR < 0.05)",       # legende
+                               PValue < 0.05 ~ "p < 0.05 (not after correction)",          # legende
+                               TRUE ~ "not significant"))                                   # legende
+labels <- bind_rows(res %>% slice_min(PValue, n = 12),
+                    res %>% filter(symbol %in% c("CACNA1C", "EGR1"))) %>% distinct()
+
+ggplot(res, aes(logFC, -log10(PValue), colour = categorie)) +
+  geom_point(size = 1, alpha = 0.6) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", colour = "grey50") +
+  geom_text(data = labels, aes(label = symbol), colour = "black",
+            size = 3, vjust = -0.6, check_overlap = TRUE) +
+  scale_colour_manual(values = c("higher in BPD (FDR < 0.05)" = "#f47230",
+                                 "higher in SZ (FDR < 0.05)"  = "#257de0",
+                                 "p < 0.05 (not after correction)" = "#f2a600",
+                                 "not significant" = "grey75"), name = NULL) +
+  labs(x = "log2 fold change (BPD vs SZ)",                                   # x-as
+       y = "-log10(p-value)",                                                 # y-as
+       title = "Volcano plot: Bipolar disorder vs Schizophrenia (AnCg)",      # titel
+       subtitle = "Adjusted for brain pH and age; 12 smallest p-values + CACNA1C and EGR1 labelled") +  # ondertitel
+  theme_minimal() + theme(legend.position = "top")
+```
+```{r}
+#Heatmap van de 30 genen met de kleinste p-waarde
+
+# Heatmap van de 30 genen met de kleinste p-waarde (zonder extra package)
+logcpm_sub <- cpm(dge, log = TRUE)
+top30 <- res %>% slice_min(PValue, n = 30)
+mat <- logcpm_sub[top30$ensembl, ]
+rownames(mat) <- top30$symbol
+
+# Kleur per sample volgens diagnose (balk boven de heatmap)
+col_diag <- ifelse(meta_sub$diagnosis == "Bipolar Disorder", "#f47230", "#257de0")
+
+heatmap(mat,
+        scale = "row",                                       # z-score per gen
+        ColSideColors = col_diag,                            # diagnose-balk
+        labCol = NA,                                         # geen samplenamen
+        hclustfun = function(d) hclust(d, method = "ward.D2"),
+        col = hcl.colors(50, "PRGn"),                        # paars = laag, groen = hoog
+        cexRow = 0.6,                                        # grootte gennamen
+        main = "Top 30 genes BPD vs SZ (z-score per gene)")
+
+legend("topright", legend = c("Schizophrenia", "Bipolar Disorder"),
+       fill = c("#257de0", "#f47230"), bty = "n", cex = 0.8, xpd = TRUE)
+```
+```{r}
+# z-score per gen zelf berekenen en afkappen op -2 en +2 ("z-scores truncated at ±2 for visualisation".)
+mat_z <- t(scale(t(mat)))
+mat_z[mat_z >  2] <-  2
+mat_z[mat_z < -2] <- -2
+
+heatmap(mat_z,
+        scale = "none",                                      # al geschaald
+        ColSideColors = col_diag,
+        labCol = NA,
+        hclustfun = function(d) hclust(d, method = "ward.D2"),
+        col = hcl.colors(50, "PRGn"),
+        cexRow = 0.6,
+        main = "Top 30 genes BPD vs SZ (z-score per gene)")
+
+legend("topright", legend = c("Schizophrenia", "Bipolar Disorder"),
+       fill = c("#257de0", "#f47230"), bty = "n", cex = 0.8, xpd = TRUE)
+
+#Wit = 0, de gemiddelde expressie van dat gen
+#Paars = lager dan gemiddeld
+#Groen = hoger dan gemiddeld
+```
+#Deel 3.6; Conclusie en interpretatie
+```{r}
+cat(sprintf("Getest: %d genen. Ongecorrigeerd p < 0.05: %d (verwacht bij toeval: ~%d). FDR < 0.05: %d.\n",
+            n_tested, sum(res$PValue < 0.05), round(0.05 * n_tested), sum(res$FDR < 0.05)))
+```
+#Na correctie voor meervoudig testen (Benjamini-Hochberg) is geen enkel gen nog significant. Ook de 395 genen met een kleine p-waarde zijn dus waarschijnlijk toevalstreffers.
+
+
+#Part 4: Machine Learning 
