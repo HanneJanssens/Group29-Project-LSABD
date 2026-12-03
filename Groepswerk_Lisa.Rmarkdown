@@ -12,8 +12,6 @@ library(tidyverse)
 
 ```{r}
 #Data inladen met read_csv() uit de readr package (maakt een tibble)
-metadata <- read_csv("GSE80655_metadata.csv")
-counts <- read_csv("GSE80655_counts.csv")
 metadata <- read_csv("Data/GSE80655_metadata.csv")
 counts <- read_csv("Data/GSE80655_counts.csv")
 ```
