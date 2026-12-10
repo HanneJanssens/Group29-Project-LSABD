@@ -3,14 +3,14 @@ title: "Groepswerk"
 output: html_document
 date: "2026-11-19"
 ---
-#Explore the data
+# Explore the data
 ```{r}
 #Tidyverse bibliotheek laden
 #install.packages("tidyverse")
 library(tidyverse)
 
 ```
-
+# Part 1 
 ```{r}
 #Data inladen met read_csv() uit de readr package (maakt een tibble)
 metadata <- read_csv("Data/GSE80655_metadata.csv")
@@ -49,7 +49,7 @@ metadata$donor_id <- as.factor(metadata$donor_id)
 str(metadata)
 summary(metadata)
 ```
-# Missing values (NA)
+## Deel 1.1;Missing values (NA)
 ```{r}
 # Totaal aantal NA's per variabele in de metadata berekenen
 colSums(is.na(metadata))
@@ -70,7 +70,7 @@ sum(is.na(counts))
   #drop_na(pH, PMI, Age)
 ```
 
-# Outliers
+## Deel1.2; Outliers
 ```{r}
 # Samenvattende statistieken (min, kwantielen, mediaan, max) van continue variabelen
 metadata %>%
@@ -101,7 +101,7 @@ metadata %>%
        x = "Diagnosis",
        y = "PMI (hours)")
 ```
-# Quality control
+## Deel 1.3; Quality control
 ```{r}
 # Select numeric count columns only
 counts_numeric <- counts %>%
@@ -148,7 +148,7 @@ library_sizes_df %>%
 boxplot(library_sizes ~ brain_region, data = metadata)
 ```
 
-#Preprocessing
+## Deel 1.4; Preprocessing
 ```{r}
 # Load the edgeR package (install via BiocManager::install("edgeR") if needed)
 #BiocManager::install("edgeR")
@@ -206,7 +206,7 @@ head(dge_normalized$samples)
 log_cpm_matrix <- cpm(dge_normalized, log = TRUE, prior.count = 0.1)
 ```
 
-#visualisation effect of normalization
+## Deel 1.5; visualisation effect of normalization
 ```{r}
 # Select first 10 samples for visual comparison
 sample_subset <- colnames(log_cpm_matrix)[1:10]
@@ -243,7 +243,7 @@ norm_log_df %>%
        x = "Sample ID",
        y = "log2-CPM")
 ```
-#Calculate the PCA
+## Deel 1.6; Calculate the PCA
 ```{r}
 # Transpose log2-CPM matrix (samples in rows, genes in columns) for prcomp()
 pca_res <- prcomp(t(log_cpm_matrix))
@@ -324,9 +324,9 @@ pca_df %>%
        color = "Brain pH")
 ```
 
-Part 2: Formulate and test your own research question
+# Part 2: Formulate and test your own research question
 
-Stap 1: Data klaarmaken & Filteren
+## Deel 2.1; Data klaarmaken & Filteren
 
 ```{r}
 # Filteren op de AncCg-hersenregio en de relevante diagnoses
@@ -349,10 +349,12 @@ summary(df_ancg$CACNA1C_expr)
 ```{r}
 head(df_ancg)
 ```
-Stap 2: Verdelingscontrole (QQ-plot) & Exploratieve Visualisatie 
+## Deel 2.2; Verdelingscontrole (QQ-plot) & Exploratieve Visualisatie 
 
 ```{r}
 library(ggplot2)
+install.packages("ggpubr")
+library(ggpubr)
 
 # QQ-plot van CACNA1C-expressie om de normaalverdeling te controleren
 ggqqplot(df_ancg$CACNA1C_expr) + ggtitle("QQ-plot of CACNA1C expression (AnCg region)")
@@ -371,7 +373,7 @@ ggplot(df_ancg, aes( x = diagnosis, y = CACNA1C_expr, fill = diagnosis)) +
        fill = "Diagnosis")
 ```
 
-Stap 3: Multivariabel Lineair Regressiemodel Fitten
+## Deel 2.3; Multivariabel Lineair Regressiemodel Fitten
 
 ```{r}
 # Fitten van het model: CACNA1C expressie als functie van diagnose, gecorrigeerd voor de stoorvariabelen brain_ph en leeftijd
@@ -380,7 +382,7 @@ model_cacna1c <- lm(CACNA1C_expr ~ diagnosis + brain_pH + age, data = df_ancg)
 # Bekijk de resultaten van het model
 summary(model_cacna1c)
 ```
-Stap 4: Modeldiagnostiek en Assumptiecontrole
+## Deel 2.4; Modeldiagnostiek en Assumptiecontrole
 
 ```{r}
 # Zet de RStudio grafische output op een 2x2 raster 
@@ -393,8 +395,8 @@ plot(model_cacna1c)
 par(mfrow = c(1, 1))
 ```
 
-Part 3: Multiple testing study
-#Deel 3.1; Data 
+# Part 3: Multiple testing study
+## Deel 3.1; Data 
 ```{r}
 metadata <- read_csv("Data/GSE80655_metadata.csv", show_col_types = FALSE)
 counts   <- read_csv("Data/GSE80655_counts.csv",   show_col_types = FALSE)
@@ -422,7 +424,7 @@ all(colnames(counts_sub) == meta_sub$description)   # TRUE = juiste koppeling
 ```{r}
 dim(counts_sub)
 ```
-#Deel 3.2; Zijn pH en leeftijd verschillend tussen de groepen?
+## Deel 3.2; Zijn pH en leeftijd verschillend tussen de groepen?
 
 ```{r}
 meta_sub %>% group_by(diagnosis) %>%
@@ -436,7 +438,7 @@ t.test(brain_pH ~ diagnosis, data = meta_sub)
 ```
 
 
-#Deel 3.3; filtering van niet informatieve genen
+## Deel 3.3; filtering van niet informatieve genen
 Criterium: een gen blijft behouden als het CPM ≥ 1 heeft in minstens de helft van de samples.Criterium kijkt naar het expressie niveau en niet naar diagnose.
 
 ```{r}
@@ -456,7 +458,7 @@ n_tested
 ```
 => Van de 57905 genen blijven er 15988 over. Dat is het aantal geteste hypotheses.
 
-#Deel 3.4; model per gen 
+## Deel 3.4; model per gen 
 
 ```{r}
 design <- model.matrix(~ diagnosis + brain_pH + age, data = meta_sub)
@@ -479,7 +481,7 @@ res <- res %>%
 head(res %>% dplyr::select(symbol, logFC, logCPM, PValue, FDR), 15)
 ```
 
-#Deel 3.5; Resultaten 
+## Deel 3.5; Resultaten 
 
 ```{r}
 tibble(
@@ -579,14 +581,14 @@ legend("topright", legend = c("Schizophrenia", "Bipolar Disorder"),
 #Paars = lager dan gemiddeld
 #Groen = hoger dan gemiddeld
 ```
-#Deel 3.6; Conclusie en interpretatie
+## Deel 3.6; Conclusie en interpretatie
 ```{r}
 cat(sprintf("Getest: %d genen. Ongecorrigeerd p < 0.05: %d (verwacht bij toeval: ~%d). FDR < 0.05: %d.\n",
             n_tested, sum(res$PValue < 0.05), round(0.05 * n_tested), sum(res$FDR < 0.05)))
 ```
-#Na correctie voor meervoudig testen (Benjamini-Hochberg) is geen enkel gen nog significant. Ook de 395 genen met een kleine p-waarde zijn dus waarschijnlijk toevalstreffers.
+Na correctie voor meervoudig testen (Benjamini-Hochberg) is geen enkel gen nog significant. Ook de 395 genen met een kleine p-waarde zijn dus waarschijnlijk toevalstreffers.
 
-# Deel 3.7: Model assumptions
+## Deel 3.7: Model assumptions
 
 ```{r}
 # Check of de spreiding netjes meeloopt met de expressie (aanname van het edgeR-model)
@@ -596,7 +598,7 @@ plotBCV(dge, main = "Biological coefficient of variation")
 plotQLDisp(fit, main = "Quasi-likelihood dispersion")
 par(mfrow = c(1, 1))
 ```
-# Deel 3.8: Figure for the report
+## Deel 3.8: Figure for the report
 
 ```{r, fig.width = 6.3, fig.height = 2.8}
 library(patchwork)   # zet twee grafieken naast elkaar (A en B)
